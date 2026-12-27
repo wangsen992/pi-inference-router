@@ -1,6 +1,6 @@
 # Pi Inference Router
 
-One Pi provider configuration and login, many independent coding agents. `pi-router serve` runs Pi's **ModelRuntime**, not a Pi agent. Each request supplies its own conversation and tool definitions. The router streams text or function calls back to the caller; it never runs the requested tools or stores conversations. Client agents keep their own working directories, extensions, tools, and sessions.
+One Pi provider configuration and login, many independent coding agents. The router runs Pi's **ModelRuntime**, not a Pi agent. Each request supplies its own conversation and tool definitions. The router streams text or function calls back to the caller; it never runs the requested tools or stores conversations. Client agents keep their own working directories, extensions, tools, and sessions.
 
 ## Install a release
 
@@ -26,10 +26,14 @@ pi-router init
 pi-router tui                    # /login, choose provider, then exit Pi
 # Alternatively: pi-router auth login openai-codex
 pi-router models                 # available chat models, named provider/model
-pi-router serve                  # foreground, localhost:47432; leave running
+pi-router serve start            # background, localhost:47432
+pi-router serve status           # running (PID and URL) or stopped
+# pi-router serve stop           # stop this router home only
 ```
 
-In another terminal:
+These lifecycle commands are on `main` (the v0.1.1 release still uses foreground `pi-router serve`). Plain `serve` is no longer accepted on `main`. When upgrading, stop an older foreground router with Ctrl-C before running `serve start`. Start returns after the listener and catalog are ready. Repeated starts/stops are safe. This is a detached process, not a login service: it does not start at boot or restart after crashes. Use the same router home for all three commands. Startup diagnostics go to `router-state/serve.log` in that home. To restart, run `pi-router serve stop` then `pi-router serve start`.
+
+Then provision a client:
 
 ```sh
 mkdir -p ~/agents

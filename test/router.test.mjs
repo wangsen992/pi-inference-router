@@ -23,7 +23,10 @@ async function until(fn) {
 }
 test("native config -> synchronized clients -> stateless inference", async (t) => {
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), "pir-"));
-  t.after(() => fs.rm(dir, { recursive: true, force: true }));
+  t.after(async () => {
+    await run(["serve", "stop"]);
+    await fs.rm(dir, { recursive: true, force: true });
+  });
   const base = path.join(dir, "base"),
     client = path.join(dir, "client");
   const env = {
@@ -109,15 +112,22 @@ test("native config -> synchronized clients -> stateless inference", async (t) =
   assert.ok(
     (await fs.lstat(path.join(client, "models.json"))).isSymbolicLink(),
   );
-  const child = spawn(process.execPath, [cli, "serve"], {
-    env,
-    stdio: "ignore",
-  });
-  const closed = once(child, "exit");
-  t.after(async () => {
-    child.kill();
-    await closed;
-  });
+  assert.notEqual(await run(["serve"]), 0);
+  assert.notEqual(await run(["serve", "start", "extra"]), 0);
+  assert.equal(await run(["serve", "start"]), 0);
+  const status = async () => {
+    const p = spawn(process.execPath, [cli, "serve", "status"], {
+      env,
+      stdio: ["ignore", "pipe", "ignore"],
+    });
+    let result = "";
+    for await (const c of p.stdout) result += c;
+    return result.trim();
+  };
+  const active = await status();
+  assert.match(active, /^running \(pid \d+/);
+  assert.equal(await run(["serve", "start"]), 0);
+  assert.equal(await status(), active);
   const url = `http://127.0.0.1:${port}/v1`;
   await until(async () => {
     try {
@@ -227,4 +237,23 @@ test("native config -> synchronized clients -> stateless inference", async (t) =
   assert.ok(api.data.some((m) => m.id === "fixture/two"));
   assert.ok(!api.data.some((m) => m.id === "fixture/one"));
   assert.equal((await ask({ messages: [] })).status, 400);
+  assert.equal(await run(["serve", "stop"]), 0);
+  assert.equal(await status(), "stopped");
+  await assert.rejects(fetch(url + "/models"));
+  assert.equal(await run(["serve", "stop"]), 0);
+  const occupied = http.createServer();
+  occupied.listen(port, "127.0.0.1");
+  await once(occupied, "listening");
+  try {
+    assert.notEqual(await run(["serve", "start"]), 0);
+  } finally {
+    await new Promise((r) => occupied.close(r));
+  }
+  assert.equal(await run(["serve", "start"]), 0);
+  // An abrupt exit leaves a stale socket but releases the kernel-backed lock.
+  const workerPid = Number(/^running \(pid (\d+),/.exec(await status())[1]);
+  process.kill(workerPid, "SIGKILL");
+  await until(async () => (await status()) === "stopped");
+  assert.equal(await run(["serve", "start"]), 0);
+  assert.equal((await fetch(url + "/models")).status, 401);
 });
