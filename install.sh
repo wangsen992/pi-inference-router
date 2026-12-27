@@ -1,7 +1,7 @@
 #!/bin/bash
 # Standalone release installer: works from a file or /bin/bash -c "$(curl ...)".
 set -euo pipefail
-version=0.1.1
+version=0.1.2
 repo=https://github.com/wangsen992/pi-inference-router
 for tool in curl tar npm node; do
   command -v "$tool" >/dev/null || { echo "Missing prerequisite: $tool" >&2; exit 1; }

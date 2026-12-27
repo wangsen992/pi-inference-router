@@ -4,10 +4,10 @@ One Pi provider configuration and login, many independent coding agents. The rou
 
 ## Install a release
 
-On macOS or Linux (including inside a Podman container), install v0.1.1 with Bash, curl, tar, Node.js 22.19+ and npm:
+On macOS or Linux (including inside a Podman container), install v0.1.2 with Bash, curl, tar, Node.js 22.19+ and npm:
 
 ```sh
-/bin/bash -c "$(curl -fsSL https://raw.githubusercontent.com/wangsen992/pi-inference-router/v0.1.1/install.sh)"
+/bin/bash -c "$(curl -fsSL https://raw.githubusercontent.com/wangsen992/pi-inference-router/v0.1.2/install.sh)"
 export PATH="$HOME/.local/bin:$PATH"
 pi-router --version
 ```
@@ -31,7 +31,7 @@ pi-router serve status           # running (PID and URL) or stopped
 # pi-router serve stop           # stop this router home only
 ```
 
-These lifecycle commands are on `main` (the v0.1.1 release still uses foreground `pi-router serve`). Plain `serve` is no longer accepted on `main`. When upgrading, stop an older foreground router with Ctrl-C before running `serve start`. Start returns after the listener and catalog are ready. Repeated starts/stops are safe. This is a detached process, not a login service: it does not start at boot or restart after crashes. Use the same router home for all three commands. Startup diagnostics go to `router-state/serve.log` in that home. To restart, run `pi-router serve stop` then `pi-router serve start`.
+Starting in v0.1.2, use `serve start`, `serve status`, or `serve stop`. Plain `serve` is no longer accepted. When upgrading, stop an older foreground router with Ctrl-C before running `serve start`. Start returns after the listener and catalog are ready. Repeated starts/stops are safe. This is a detached process, not a login service: it does not start at boot or restart after crashes. Use the same router home for all three commands. Startup diagnostics go to `router-state/serve.log` in that home. To restart, run `pi-router serve stop` then `pi-router serve start`.
 
 Then provision a client:
 
