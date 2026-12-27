@@ -4,10 +4,10 @@ One Pi provider configuration and login, many independent coding agents. `pi-rou
 
 ## Install a release
 
-On macOS or Linux (including inside a Podman container), install v0.1.0 with Bash, curl, tar, Node.js 22.19+ and npm:
+On macOS or Linux (including inside a Podman container), install v0.1.1 with Bash, curl, tar, Node.js 22.19+ and npm:
 
 ```sh
-/bin/bash -c "$(curl -fsSL https://raw.githubusercontent.com/wangsen992/pi-inference-router/v0.1.0/install.sh)"
+/bin/bash -c "$(curl -fsSL https://raw.githubusercontent.com/wangsen992/pi-inference-router/v0.1.1/install.sh)"
 export PATH="$HOME/.local/bin:$PATH"
 pi-router --version
 ```
