@@ -8,19 +8,18 @@ import {
   init,
   settings,
   snapshot,
-  fingerprint,
   publish,
   provision,
   generated,
 } from "./config.mjs";
-import { makeServer } from "./http.mjs";
+import { manage } from "./service.mjs";
 const help = `pi-router [--home DIR] COMMAND
   --version, -V          print installed version
   init                   initialize the base Pi configuration
   tui                    open the base Pi TUI (use /login, /logout, /model)
   auth ...               run Pi's auth CLI verbatim (auth --help for options)
   update-models          run Pi's catalog update
-  serve                  serve inference on loopback; watch base config
+  serve start|stop|status   manage this home's background inference server
   client DIR [MODEL]     create a NEW Pi directory linked to this router
   models                 list routable provider/model identifiers
 Home: --home > PI_ROUTER_HOME > XDG_CONFIG_HOME/pi-inference-router > ~/.config/pi-inference-router`;
@@ -56,7 +55,12 @@ async function main() {
     ].includes(cmd)
   )
     throw Error("unknown command; run pi-router --help");
-  if (!["auth", "client"].includes(cmd) && args.length)
+  if (
+    cmd === "serve" &&
+    (args.length !== 1 || !["start", "stop", "status"].includes(args[0]))
+  )
+    throw Error("usage: pi-router serve start|stop|status");
+  if (!["auth", "client", "serve"].includes(cmd) && args.length)
     throw Error("unexpected arguments");
   const target = cmd === "client" && args[0] ? path.resolve(args[0]) : null;
   if (cmd === "client" && (!target || args.length > 2 || fs.existsSync(target)))
@@ -95,6 +99,7 @@ async function main() {
     });
     return;
   }
+  if (cmd === "serve") return manage(args[0]);
   const conf = settings(h);
   if (cmd === "client") {
     if (!fs.existsSync(generated(h))) publish(h, await snapshot(h), conf);
@@ -104,7 +109,7 @@ async function main() {
     const model = args[1] ?? entries[0]?.id;
     if (model && !entries.some((m) => m.id === model))
       throw Error(
-        "model not in published catalog; start pi-router serve to refresh it",
+        "model not in published catalog; run pi-router serve start to refresh it",
       );
     provision(h, target, model);
     console.log(
@@ -112,51 +117,8 @@ async function main() {
     );
     return;
   }
-  let sig = fingerprint(h),
-    state = await snapshot(h);
-  if (cmd === "models") {
-    console.log([...state.models.keys()].join("\n"));
-    return;
-  }
-  const server = makeServer(conf.key, () => state, conf.backups);
-  await new Promise((res, rej) => {
-    server.once("error", rej);
-    server.listen(conf.port, "127.0.0.1", res);
-  });
-  publish(h, state, conf);
-  console.log(
-    `Listening on http://127.0.0.1:${conf.port}/v1 (${state.models.size} chat models)`,
-  );
-  let busy = false;
-  const timer = setInterval(async () => {
-    if (busy) return;
-    busy = true;
-    try {
-      const next = fingerprint(h);
-      if (next !== sig || !state) {
-        const fresh = await snapshot(h);
-        publish(h, fresh, conf);
-        state = fresh;
-        sig = next;
-        console.log(`Reloaded ${state.models.size} chat models`);
-      }
-    } catch {
-      if (state)
-        console.error(
-          "Invalid base configuration; inference paused until repaired.",
-        );
-      state = null;
-    } finally {
-      busy = false;
-    }
-  }, 2000);
-  for (const signal of ["SIGINT", "SIGTERM"])
-    process.once(signal, () => {
-      clearInterval(timer);
-      server.close(async () => {
-        await state?.runtime.settleCredentialWrites();
-      });
-    });
+  const state = await snapshot(h);
+  console.log([...state.models.keys()].join("\n"));
 }
 main().catch((e) => {
   console.error("pi-router:", e.message);
