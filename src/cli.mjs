@@ -118,7 +118,7 @@ async function main() {
     console.log([...state.models.keys()].join("\n"));
     return;
   }
-  const server = makeServer(conf.key, () => state);
+  const server = makeServer(conf.key, () => state, conf.backups);
   await new Promise((res, rej) => {
     server.once("error", rej);
     server.listen(conf.port, "127.0.0.1", res);

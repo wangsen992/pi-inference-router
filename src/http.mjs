@@ -1,5 +1,6 @@
 // Local inference only: deliberately no AgentSession, extension discovery, tools or history store.
 import http from "node:http";
+import { retryReason } from "./fallback.mjs";
 import { randomUUID } from "node:crypto";
 // Snapshot selected per request; an in-flight stream keeps its original runtime.
 const bad = (msg) => {
@@ -126,7 +127,7 @@ const json = (r, s, x) => {
   r.writeHead(s, { "Content-Type": "application/json" });
   r.end(JSON.stringify(x));
 };
-export function makeServer(key, current) {
+export function makeServer(key, current, backups = () => []) {
   return http.createServer(async (q, r) => {
     const abort = new AbortController();
     r.on("close", () => abort.abort());
@@ -160,8 +161,8 @@ export function makeServer(key, current) {
         buf.push(chunk);
       }
       const b = JSON.parse(Buffer.concat(buf));
-      const m = models.get(b.model);
-      if (!m) bad("unknown model");
+      const primary = models.get(b.model);
+      if (!primary) bad("unknown model");
       for (const k of Object.keys(b))
         if (
           !"model messages tools tool_choice stream stream_options reasoning_effort verbosity temperature max_tokens max_completion_tokens store"
@@ -190,108 +191,168 @@ export function makeServer(key, current) {
       const max = b.max_completion_tokens ?? b.max_tokens;
       if (max !== undefined && (!Number.isInteger(max) || max < 1))
         bad("invalid token limit");
-      if (max !== undefined && m.compat?.supportsMaxOutputTokens === false)
-        bad("selected model does not support an output token limit");
-      const native = m.api === "openai-codex-responses";
-      if (!native && (b.verbosity || b.tool_choice === "required"))
-        bad(
-          "verbosity and required tool choice are only implemented for Codex",
-        );
-      if (
-        b.temperature !== undefined &&
-        (typeof b.temperature !== "number" ||
-          b.temperature < 0 ||
-          b.temperature > 2)
-      )
-        bad("invalid temperature");
-      const ctx = context(b, m);
-      const opts = {
-        signal: abort.signal,
-        temperature: b.temperature,
-        maxTokens: max,
-        toolChoice: b.tool_choice,
-        ...(native
-          ? { reasoningEffort: b.reasoning_effort, textVerbosity: b.verbosity }
-          : {
-              reasoning:
-                b.reasoning_effort === "none" ? undefined : b.reasoning_effort,
-            }),
-      };
-      reading = false;
-      const base = {
-        id: "chatcmpl-" + randomUUID(),
-        created: Math.floor(Date.now() / 1000),
-        model: b.model,
-      };
-      const data = (o) => r.write(`data: ${JSON.stringify(o)}\n\n`);
-      const chunk = (delta, finish_reason = null) =>
-        data({
-          ...base,
-          object: "chat.completion.chunk",
-          choices: [{ index: 0, delta, finish_reason }],
-        });
-      let index = 0;
-      for await (const e of native
-        ? runtime.stream(m, ctx, opts)
-        : runtime.streamSimple(m, ctx, opts)) {
-        if (e.type === "error") {
-          throw Error("upstream inference failed");
+      const candidates = [...new Set([b.model, ...backups(b.model)])];
+      let firstReason;
+      for (const id of candidates) {
+        if (abort.signal.aborted) return;
+        const m = models.get(id);
+        if (!m) continue;
+        const backup = id !== b.model;
+        if (
+          backup &&
+          ((max &&
+            (max > m.maxTokens ||
+              m.compat?.supportsMaxOutputTokens === false)) ||
+            (b.reasoning_effort &&
+              b.reasoning_effort !== "none" &&
+              (!m.reasoning ||
+                m.thinkingLevelMap?.[b.reasoning_effort] === null)) ||
+            (b.tools?.length && m.compat?.supportsTools === false) ||
+            m.contextWindow < primary.contextWindow)
+        )
+          continue;
+        if (max !== undefined && m.compat?.supportsMaxOutputTokens === false)
+          bad("selected model does not support an output token limit");
+        const native = m.api === "openai-codex-responses";
+        if (!native && (b.verbosity || b.tool_choice === "required")) {
+          if (backup) continue;
+          bad(
+            "verbosity and required tool choice are only implemented for Codex",
+          );
         }
-        if (b.stream && !r.headersSent) {
-          r.writeHead(200, {
-            "Content-Type": "text/event-stream",
-            "Cache-Control": "no-cache",
+        if (
+          b.temperature !== undefined &&
+          (typeof b.temperature !== "number" ||
+            b.temperature < 0 ||
+            b.temperature > 2)
+        )
+          bad("invalid temperature");
+        let ctx;
+        try {
+          ctx = context(b, m);
+        } catch (e) {
+          if (backup && e.status === 400) continue;
+          throw e;
+        }
+        let upstreamStatus;
+        const opts = {
+          onResponse: ({ status }) => {
+            upstreamStatus = status;
+          },
+          signal: abort.signal,
+          ...(candidates.length > 1 && { maxRetries: 0 }),
+          temperature: b.temperature,
+          maxTokens: max,
+          toolChoice: b.tool_choice,
+          ...(native
+            ? {
+                reasoningEffort: b.reasoning_effort,
+                textVerbosity: b.verbosity,
+              }
+            : {
+                reasoning:
+                  b.reasoning_effort === "none"
+                    ? undefined
+                    : b.reasoning_effort,
+              }),
+        };
+        reading = false;
+        const base = {
+          id: "chatcmpl-" + randomUUID(),
+          created: Math.floor(Date.now() / 1000),
+          model: id,
+        };
+        const data = (o) => r.write(`data: ${JSON.stringify(o)}\n\n`);
+        const chunk = (delta, finish_reason = null) =>
+          data({
+            ...base,
+            object: "chat.completion.chunk",
+            choices: [{ index: 0, delta, finish_reason }],
           });
-          chunk({ role: "assistant" });
-        }
-        if (b.stream && e.type === "text_delta") chunk({ content: e.delta });
-        if (b.stream && e.type === "toolcall_end")
-          chunk({ tool_calls: [{ index: index++, ...fn(e.toolCall) }] });
-        if (e.type === "done") {
-          const msg = e.message,
-            u = msg.usage;
-          const usage = {
-            prompt_tokens: u.input + u.cacheRead + u.cacheWrite,
-            completion_tokens: u.output,
-            total_tokens: u.totalTokens,
-          };
-          const finish = e.reason === "toolUse" ? "tool_calls" : e.reason;
-          if (b.stream) {
-            chunk({}, finish);
-            if (b.stream_options?.include_usage)
-              data({
+        let index = 0;
+        try {
+          for await (const e of native
+            ? runtime.stream(m, ctx, opts)
+            : runtime.streamSimple(m, ctx, opts)) {
+            if (e.type === "error") {
+              throw e.error;
+            }
+            if (!["text_delta", "toolcall_end", "done"].includes(e.type))
+              continue;
+            if (backup && !r.headersSent && (b.stream || e.type === "done")) {
+              r.setHeader("X-Pi-Router-Requested", encodeURIComponent(b.model));
+              r.setHeader("X-Pi-Router-Served", encodeURIComponent(id));
+              r.setHeader("X-Pi-Router-Reason", firstReason);
+            }
+            if (b.stream && !r.headersSent) {
+              r.writeHead(200, {
+                "Content-Type": "text/event-stream",
+                "Cache-Control": "no-cache",
+              });
+              chunk({ role: "assistant" });
+            }
+            if (b.stream && e.type === "text_delta")
+              chunk({ content: e.delta });
+            if (b.stream && e.type === "toolcall_end")
+              chunk({ tool_calls: [{ index: index++, ...fn(e.toolCall) }] });
+            if (e.type === "done") {
+              const msg = e.message,
+                u = msg.usage;
+              const usage = {
+                prompt_tokens: u.input + u.cacheRead + u.cacheWrite,
+                completion_tokens: u.output,
+                total_tokens: u.totalTokens,
+              };
+              const finish = e.reason === "toolUse" ? "tool_calls" : e.reason;
+              if (b.stream) {
+                chunk({}, finish);
+                if (b.stream_options?.include_usage)
+                  data({
+                    ...base,
+                    object: "chat.completion.chunk",
+                    choices: [],
+                    usage,
+                  });
+                return r.end("data: [DONE]\n\n");
+              }
+              const tools = msg.content
+                .filter((c) => c.type === "toolCall")
+                .map(fn);
+              return json(r, 200, {
                 ...base,
-                object: "chat.completion.chunk",
-                choices: [],
+                object: "chat.completion",
+                choices: [
+                  {
+                    index: 0,
+                    message: {
+                      role: "assistant",
+                      content:
+                        msg.content
+                          .filter((c) => c.type === "text")
+                          .map((c) => c.text)
+                          .join("") || null,
+                      ...(tools.length ? { tool_calls: tools } : {}),
+                    },
+                    finish_reason: finish,
+                  },
+                ],
                 usage,
               });
-            return r.end("data: [DONE]\n\n");
+            }
           }
-          const tools = msg.content
-            .filter((c) => c.type === "toolCall")
-            .map(fn);
-          return json(r, 200, {
-            ...base,
-            object: "chat.completion",
-            choices: [
-              {
-                index: 0,
-                message: {
-                  role: "assistant",
-                  content:
-                    msg.content
-                      .filter((c) => c.type === "text")
-                      .map((c) => c.text)
-                      .join("") || null,
-                  ...(tools.length ? { tool_calls: tools } : {}),
-                },
-                finish_reason: finish,
-              },
-            ],
-            usage,
-          });
+          throw Error("incomplete upstream response");
+        } catch (error) {
+          if (abort.signal.aborted) return;
+          const reason = retryReason(error, upstreamStatus);
+          if (!reason || r.headersSent)
+            throw Error("upstream inference failed");
+          firstReason ??= reason;
         }
       }
+      throw Object.assign(
+        Error("upstream unavailable; no eligible fallback succeeded"),
+        { status: 502 },
+      );
     } catch (e) {
       if (r.destroyed) return;
       const status = e.status ?? (reading ? 400 : 502);

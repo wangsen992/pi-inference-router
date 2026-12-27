@@ -36,12 +36,18 @@ test("native config -> synchronized clients -> stateless inference", async (t) =
     const p = spawn(process.execPath, [cli, ...args], { env, stdio: "ignore" });
     return (await once(p, "exit"))[0];
   };
-  let received;
+  let received, failureStatus;
+  const attempts = [];
   const mock = http.createServer(async (q, r) => {
     let buf = "";
     for await (const s of q) buf += s;
     received = JSON.parse(buf);
     assert.equal(q.headers.authorization, "Bearer upstream-test-only");
+    attempts.push(received.model);
+    if (failureStatus && received.model === "one") {
+      r.writeHead(failureStatus, { "Content-Type": "application/json" });
+      return r.end(JSON.stringify({ error: { message: "fixture failure" } }));
+    }
     r.writeHead(200, { "Content-Type": "text/event-stream" });
     for (const [delta, finish_reason] of [
       [{ role: "assistant", content: "pong" }, null],
@@ -66,7 +72,17 @@ test("native config -> synchronized clients -> stateless inference", async (t) =
   const scratch = http.createServer();
   const port = await listen(scratch);
   await new Promise((r) => scratch.close(r));
-  await fs.writeFile(path.join(base, "router.json"), JSON.stringify({ port }));
+  await fs.writeFile(
+    path.join(base, "router.json"),
+    JSON.stringify({
+      port,
+      fallback: {
+        policies: {
+          ordered: { strategy: "ordered", backups: ["fixture/two"] },
+        },
+      },
+    }),
+  );
   const writeModels = (ids) =>
     fs.writeFile(
       path.join(base, "models.json"),
@@ -81,7 +97,7 @@ test("native config -> synchronized clients -> stateless inference", async (t) =
         },
       }),
     );
-  await writeModels(["one"]);
+  await writeModels(["one", "two"]);
   assert.equal(await run(["client", client, "fixture/one"]), 0);
   assert.notEqual(await run(["client", client]), 0);
   const clientModels = async () =>
@@ -138,9 +154,74 @@ test("native config -> synchronized clients -> stateless inference", async (t) =
     ],
   });
   assert.equal(img.status, 400);
+  failureStatus = 401;
+  attempts.length = 0;
+  assert.equal(
+    (await ask({ messages: [{ role: "user", content: "ping" }] })).status,
+    502,
+  );
+  assert.deepEqual(attempts, ["one"]);
+  failureStatus = 429;
+  attempts.length = 0;
+  const fallback = await ask({ messages: [{ role: "user", content: "ping" }] });
+  assert.equal((await fallback.json()).model, "fixture/two");
+  assert.deepEqual(attempts, ["one", "two"]);
+  assert.equal(fallback.headers.get("x-pi-router-reason"), "rate-limited");
+  // Start an actual Pi session against the mock upstream and inspect its UI channel.
+  const pi = spawn(
+    process.execPath,
+    [
+      fileURLToPath(
+        new URL(
+          "../node_modules/@earendil-works/pi-coding-agent/dist/cli.js",
+          import.meta.url,
+        ),
+      ),
+      "--mode",
+      "rpc",
+      "--no-session",
+    ],
+    {
+      cwd: dir,
+      env: { ...env, PI_CODING_AGENT_DIR: client },
+      stdio: ["pipe", "pipe", "ignore"],
+    },
+  );
+  t.after(() => pi.kill());
+  let log = "";
+  pi.stdout.on("data", (d) => {
+    log += d;
+  });
+  pi.stdin.write(JSON.stringify({ type: "prompt", message: "ping" }) + "\n");
+  await until(() => log.includes('"type":"agent_end"'));
+  const events = log
+    .trim()
+    .split("\n")
+    .map((line) => JSON.parse(line));
+  assert.equal(
+    events.filter(
+      (e) =>
+        e.method === "notify" &&
+        e.message.includes(
+          "Using fixture/two because fixture/one was rate-limited",
+        ),
+    ).length,
+    1,
+  );
+  pi.stdin.write(JSON.stringify({ type: "get_state", id: "selected" }) + "\n");
+  await until(() => log.includes('"id":"selected"'));
+  assert.equal(
+    log
+      .trim()
+      .split("\n")
+      .map((s) => JSON.parse(s))
+      .find((e) => e.id === "selected").data.model.id,
+    "fixture/one",
+  );
   await writeModels(["two"]);
-  await until(async () =>
-    (await clientModels()).models.some((m) => m.id === "fixture/two"),
+  await until(
+    async () =>
+      !(await clientModels()).models.some((m) => m.id === "fixture/one"),
   );
   const api = await (await fetch(url + "/models", { headers })).json();
   assert.ok(api.data.some((m) => m.id === "fixture/two"));
