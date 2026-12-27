@@ -2,12 +2,25 @@
 
 One Pi provider configuration and login, many independent coding agents. `pi-router serve` runs Pi's **ModelRuntime**, not a Pi agent. Each request supplies its own conversation and tool definitions. The router streams text or function calls back to the caller; it never runs the requested tools or stores conversations. Client agents keep their own working directories, extensions, tools, and sessions.
 
+## Install a release
+
+On macOS or Linux (including inside a Podman container), install v0.1.0 with Bash, curl, tar, Node.js 22.19+ and npm:
+
+```sh
+/bin/bash -c "$(curl -fsSL https://raw.githubusercontent.com/wangsen992/pi-inference-router/v0.1.0/install.sh)"
+export PATH="$HOME/.local/bin:$PATH"
+pi-router --version
+```
+
+The pinned URL always installs that version. For the latest published release, use `https://github.com/wangsen992/pi-inference-router/releases/latest/download/install.sh` instead. To review before executing, download the script to a file, inspect it and run `bash install.sh`. No sudo, shell profile edits, login or service startup. The installer keeps releases in `${XDG_DATA_HOME:-$HOME/.local/share}/pi-router` and links `~/.local/bin/pi-router`. Override with `PI_ROUTER_INSTALL_DIR` and `PI_ROUTER_BIN_DIR`. Rerunning the installer preserves router configuration, credentials and clients. If you previously ran `setup.sh`, inspect `ls -l ~/.local/bin/pi-router` and remove **only that old symlink** before switching installation methods.
+
 ## Quick start
 
 Requires Node 22.19+ and a POSIX filesystem with symlinks (tested on macOS). The SDK and admin CLI come from the same pinned Pi package. Install Pi separately to run your client agents.
 
 ```sh
-./setup.sh                       # installs ~/.local/bin/pi-router; keep the checkout
+# Only for installation from a Git checkout instead of the release installer:
+# ./setup.sh                     # links ~/.local/bin/pi-router; keep the checkout
 export PATH="$HOME/.local/bin:$PATH"  # if not already on PATH
 pi-router init
 pi-router tui                    # /login, choose provider, then exit Pi

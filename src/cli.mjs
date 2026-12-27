@@ -15,6 +15,7 @@ import {
 } from "./config.mjs";
 import { makeServer } from "./http.mjs";
 const help = `pi-router [--home DIR] COMMAND
+  --version, -V          print installed version
   init                   initialize the base Pi configuration
   tui                    open the base Pi TUI (use /login, /logout, /model)
   auth ...               run Pi's auth CLI verbatim (auth --help for options)
@@ -32,6 +33,13 @@ async function main() {
     args.splice(0, 2);
   }
   const cmd = args.shift();
+  if (["--version", "-V", "version"].includes(cmd)) {
+    const { version } = JSON.parse(
+      fs.readFileSync(new URL("../package.json", import.meta.url), "utf8"),
+    );
+    console.log(`pi-router ${version}`);
+    return;
+  }
   if (!cmd || ["-h", "--help", "help"].includes(cmd)) {
     console.log(help);
     return;
