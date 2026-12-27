@@ -1,0 +1,52 @@
+# Pi Inference Router
+
+One Pi provider configuration and login, many independent coding agents. `pir serve` runs Pi's **ModelRuntime**, not a Pi agent. Each request supplies its own conversation and tool definitions. The router streams text or function calls back to the caller; it never runs the requested tools or stores conversations. Client agents keep their own working directories, extensions, tools, and sessions.
+
+## Quick start
+
+Requires Node 22.19+ and a POSIX filesystem with symlinks (tested on macOS). The SDK and admin CLI come from the same pinned Pi package. Install Pi separately to run your client agents.
+
+```sh
+npm ci
+npm link                         # optional; otherwise use ./src/cli.mjs instead of pir
+pir init
+pir tui                          # /login, choose provider, then exit Pi
+# Alternatively: pir auth login openai-codex
+pir models                       # available chat models, named provider/model
+pir serve                        # foreground, localhost:47432; leave running
+```
+
+In another terminal:
+
+```sh
+mkdir -p ~/agents
+pir client ~/agents/work-agent openai-codex/gpt-6.2-astra  # use an ID from pir models
+cd /path/to/your/project
+PI_CODING_AGENT_DIR="$HOME/agents/work-agent" pi
+```
+
+Omit the last argument to use the first published model. `pir client` requires a **new directory**; it never replaces an existing agent configuration. In the client TUI, select another model with `/model` (look for provider `pi-router`), or run `pi --model pi-router/<provider>/<model> --thinking low` with that same client directory selected.
+
+## Base configuration and auth
+
+The router home **is** a Pi agent directory. Its default is `$XDG_CONFIG_HOME/pi-inference-router` or `~/.config/pi-inference-router`. Set `PI_ROUTER_HOME` for all router commands, or override it with `pir --home DIR COMMAND`. For example, `export PI_ROUTER_HOME="$HOME/agents/codex_1"` uses an existing Pi login in place. Don't set the client agent directory to the router home.
+
+Configure built-in providers, environment variables, and custom providers/overrides in `models.json` exactly as in Pi. No separate upstream router syntax. `pir auth ...` delegates arguments, interactive terminal, and exit status to Pi's `auth` command; use `pir auth --help`. Credential-print commands **print secrets**. `pir tui` opens normal Pi with the router home. `pir update-models` invokes `pi update --models` there. JavaScript extensions that register providers inside an agent session are **not loaded by the inference server**. The exposed catalog is available **chat** models, not classifier, image-generation or embedding models.
+
+Router-only settings: edit `router.json` (`{"port":47432}`) and restart `serve` to change ports. A private `router-state/` holds the local bearer key and generated client `models.json`. Generated metadata includes available modalities, context limits, costs and reasoning levels. Upstream API keys, provider URLs, custom headers, key commands and OAuth tokens are not copied to clients.
+
+## How model updates reach clients
+
+While serving, `pir` checks the contents of `models.json`, `models-store.json` and `auth.json` every two seconds. On a change it rebuilds Pi's runtime and atomically publishes a new client catalog. All provisioned clients symlink the same generated file, including clients created before the change. Open `/model` to reload an already-running Pi picker. Deleted models stop routing; a client's saved default is **not** silently switched if its model disappears. In-flight requests retain the snapshot they started with. If config loading fails, new requests are paused until repaired. Restart after changing process environment or router-only settings. Provider catalogs requiring network refresh can be refreshed with `pir update-models`.
+
+## HTTP and trust boundary
+
+`GET /v1/models` and `POST /v1/chat/completions` both require `Authorization: Bearer <router-state/key>`. Model IDs use `provider/model` to avoid collisions. Supports JSON or SSE, function calls/results, inline PNG/JPEG/GIF/WebP images (5 MiB per image, 16 MiB per request), and client-side tool images. Remote image URLs are rejected. `reasoning_effort`, `temperature` and output-token limits are routed subject to model capabilities. `verbosity` and `tool_choice: required` are Codex-specific in this adapter. This is a Chat Completions subset, not the Responses API; audio, video and image generation are unsupported.
+
+Loopback and **trusted same-user clients only**. A router key allows spending the upstream account's quota. A separate Pi directory is not a filesystem sandbox. Pi configuration can execute credential commands; trust the base configuration. Environment credentials visible to the server can make more models available; run with the intended environment. If clients inherit provider keys themselves, Pi may also display direct providers alongside `pi-router`. No login daemon, request-body logging, or external listener is installed.
+
+## Verification
+
+`npm test` uses a temporary home and a mock OpenAI-compatible upstream: no paid inference. It checks upstream auth isolation, collision-safe provisioning, inference, missing-key rejection, external-image rejection, and model additions/removals propagating through a real client symlink.
+
+Optional live image check (uses model quota): `python3 test/vision-live.py /path/to/provisioned/client provider/model`. Requires `pi` on PATH and a running router. Tests two independently generated images: direct attachment with tools disabled, then a `read` tool call. Checks both the exact color sequence and whether a read event occurred.

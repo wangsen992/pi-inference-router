@@ -1,0 +1,22 @@
+{
+  "name": "pi-inference-router",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "A local stateless Chat Completions server powered by Pi model configuration and authentication",
+  "bin": {
+    "pir": "./src/cli.mjs"
+  },
+  "engines": {
+    "node": ">=22.19.0"
+  },
+  "scripts": {
+    "test": "node --test test/*.test.mjs"
+  },
+  "dependencies": {
+    "@earendil-works/pi-coding-agent": "1.6.0"
+  },
+  "devDependencies": {
+    "prettier": "3.10.3"
+  }
+}
