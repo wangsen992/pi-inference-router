@@ -1,43 +1,43 @@
 # Pi Inference Router
 
-One Pi provider configuration and login, many independent coding agents. `pir serve` runs Pi's **ModelRuntime**, not a Pi agent. Each request supplies its own conversation and tool definitions. The router streams text or function calls back to the caller; it never runs the requested tools or stores conversations. Client agents keep their own working directories, extensions, tools, and sessions.
+One Pi provider configuration and login, many independent coding agents. `pi-router serve` runs Pi's **ModelRuntime**, not a Pi agent. Each request supplies its own conversation and tool definitions. The router streams text or function calls back to the caller; it never runs the requested tools or stores conversations. Client agents keep their own working directories, extensions, tools, and sessions.
 
 ## Quick start
 
 Requires Node 22.19+ and a POSIX filesystem with symlinks (tested on macOS). The SDK and admin CLI come from the same pinned Pi package. Install Pi separately to run your client agents.
 
 ```sh
-npm ci
-npm link                         # optional; otherwise use ./src/cli.mjs instead of pir
-pir init
-pir tui                          # /login, choose provider, then exit Pi
-# Alternatively: pir auth login openai-codex
-pir models                       # available chat models, named provider/model
-pir serve                        # foreground, localhost:47432; leave running
+./setup.sh                       # installs ~/.local/bin/pi-router; keep the checkout
+export PATH="$HOME/.local/bin:$PATH"  # if not already on PATH
+pi-router init
+pi-router tui                    # /login, choose provider, then exit Pi
+# Alternatively: pi-router auth login openai-codex
+pi-router models                 # available chat models, named provider/model
+pi-router serve                  # foreground, localhost:47432; leave running
 ```
 
 In another terminal:
 
 ```sh
 mkdir -p ~/agents
-pir client ~/agents/work-agent openai-codex/gpt-6.2-astra  # use an ID from pir models
+pi-router client ~/agents/work-agent openai-codex/gpt-6.2-astra  # use an ID from pi-router models
 cd /path/to/your/project
 PI_CODING_AGENT_DIR="$HOME/agents/work-agent" pi
 ```
 
-Omit the last argument to use the first published model. `pir client` requires a **new directory**; it never replaces an existing agent configuration. In the client TUI, select another model with `/model` (look for provider `pi-router`), or run `pi --model pi-router/<provider>/<model> --thinking low` with that same client directory selected.
+Omit the last argument to use the first published model. `pi-router client` requires a **new directory**; it never replaces an existing agent configuration. In the client TUI, select another model with `/model` (look for provider `pi-router`), or run `pi --model pi-router/<provider>/<model> --thinking low` with that same client directory selected.
 
 ## Base configuration and auth
 
-The router home **is** a Pi agent directory. Its default is `$XDG_CONFIG_HOME/pi-inference-router` or `~/.config/pi-inference-router`. Set `PI_ROUTER_HOME` for all router commands, or override it with `pir --home DIR COMMAND`. For example, `export PI_ROUTER_HOME="$HOME/agents/codex_1"` uses an existing Pi login in place. Don't set the client agent directory to the router home.
+The router home **is** a Pi agent directory. Its default is `$XDG_CONFIG_HOME/pi-inference-router` or `~/.config/pi-inference-router`. Set `PI_ROUTER_HOME` for all router commands, or override it with `pi-router --home DIR COMMAND`. For example, `export PI_ROUTER_HOME="$HOME/agents/codex_1"` uses an existing Pi login in place. Don't set the client agent directory to the router home.
 
-Configure built-in providers, environment variables, and custom providers/overrides in `models.json` exactly as in Pi. No separate upstream router syntax. `pir auth ...` delegates arguments, interactive terminal, and exit status to Pi's `auth` command; use `pir auth --help`. Credential-print commands **print secrets**. `pir tui` opens normal Pi with the router home. `pir update-models` invokes `pi update --models` there. JavaScript extensions that register providers inside an agent session are **not loaded by the inference server**. The exposed catalog is available **chat** models, not classifier, image-generation or embedding models.
+Configure built-in providers, environment variables, and custom providers/overrides in `models.json` exactly as in Pi. No separate upstream router syntax. `pi-router auth ...` delegates arguments, interactive terminal, and exit status to Pi's `auth` command; use `pi-router auth --help`. Credential-print commands **print secrets**. `pi-router tui` opens normal Pi with the router home. `pi-router update-models` invokes `pi update --models` there. JavaScript extensions that register providers inside an agent session are **not loaded by the inference server**. The exposed catalog is available **chat** models, not classifier, image-generation or embedding models.
 
 Router-only settings: edit `router.json` (`{"port":47432}`) and restart `serve` to change ports. A private `router-state/` holds the local bearer key and generated client `models.json`. Generated metadata includes available modalities, context limits, costs and reasoning levels. Upstream API keys, provider URLs, custom headers, key commands and OAuth tokens are not copied to clients.
 
 ## How model updates reach clients
 
-While serving, `pir` checks the contents of `models.json`, `models-store.json` and `auth.json` every two seconds. On a change it rebuilds Pi's runtime and atomically publishes a new client catalog. All provisioned clients symlink the same generated file, including clients created before the change. Open `/model` to reload an already-running Pi picker. Deleted models stop routing; a client's saved default is **not** silently switched if its model disappears. In-flight requests retain the snapshot they started with. If config loading fails, new requests are paused until repaired. Restart after changing process environment or router-only settings. Provider catalogs requiring network refresh can be refreshed with `pir update-models`.
+While serving, `pi-router` checks the contents of `models.json`, `models-store.json` and `auth.json` every two seconds. On a change it rebuilds Pi's runtime and atomically publishes a new client catalog. All provisioned clients symlink the same generated file, including clients created before the change. Open `/model` to reload an already-running Pi picker. Deleted models stop routing; a client's saved default is **not** silently switched if its model disappears. In-flight requests retain the snapshot they started with. If config loading fails, new requests are paused until repaired. Restart after changing process environment or router-only settings. Provider catalogs requiring network refresh can be refreshed with `pi-router update-models`.
 
 ## HTTP and trust boundary
 

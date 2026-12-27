@@ -14,7 +14,7 @@ import {
   generated,
 } from "./config.mjs";
 import { makeServer } from "./http.mjs";
-const help = `pir [--home DIR] COMMAND
+const help = `pi-router [--home DIR] COMMAND
   init                   initialize the base Pi configuration
   tui                    open the base Pi TUI (use /login, /logout, /model)
   auth ...               run Pi's auth CLI verbatim (auth --help for options)
@@ -47,7 +47,7 @@ async function main() {
       "serve",
     ].includes(cmd)
   )
-    throw Error("unknown command; run pir --help");
+    throw Error("unknown command; run pi-router --help");
   if (!["auth", "client"].includes(cmd) && args.length)
     throw Error("unexpected arguments");
   const target = cmd === "client" && args[0] ? path.resolve(args[0]) : null;
@@ -96,7 +96,7 @@ async function main() {
     const model = args[1] ?? entries[0]?.id;
     if (model && !entries.some((m) => m.id === model))
       throw Error(
-        "model not in published catalog; start pir serve to refresh it",
+        "model not in published catalog; start pi-router serve to refresh it",
       );
     provision(h, target, model);
     console.log(
@@ -151,6 +151,6 @@ async function main() {
     });
 }
 main().catch((e) => {
-  console.error("pir:", e.message);
+  console.error("pi-router:", e.message);
   process.exitCode = 1;
 });

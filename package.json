@@ -5,7 +5,7 @@
   "type": "module",
   "description": "A local stateless Chat Completions server powered by Pi model configuration and authentication",
   "bin": {
-    "pir": "./src/cli.mjs"
+    "pi-router": "./src/cli.mjs"
   },
   "engines": {
     "node": ">=22.19.0"
