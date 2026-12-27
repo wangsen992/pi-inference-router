@@ -48,6 +48,29 @@ Configure built-in providers, environment variables, and custom providers/overri
 
 Router-only settings: edit `router.json` (`{"port":47432}`) and restart `serve` to change ports. A private `router-state/` holds the local bearer key and generated client `models.json`. Generated metadata includes available modalities, context limits, costs and reasoning levels. Upstream API keys, provider URLs, custom headers, key commands and OAuth tokens are not copied to clients.
 
+## Ordered fallback
+
+The requested model always goes first. To allow backups, add `fallback` to `router.json` and restart `serve`. Use IDs from `pi-router models`; these names are examples:
+
+```json
+{
+  "port": 47432,
+  "fallback": {
+    "policies": {
+      "ordered": { "strategy": "ordered", "backups": ["cloud/b", "local/c"] },
+      "local-only": { "strategy": "ordered", "backups": ["local/c"] }
+    },
+    "routes": { "local/a": "local-only", "private/a": null }
+  }
+}
+```
+
+Unlisted routes inherit `ordered` (or set `fallback.defaultPolicy` to another policy name). Without a configured list there are no backups. `null` disables fallback. A backup receives the full request and may have a different cost or provider; list only destinations you trust with that route’s data.
+
+On a recognized rate limit, timeout, or transient upstream status (408, 429, 500, 502, 503, 504), the router tries each listed model at most once in order, ignoring unavailable IDs and incompatible backups. It conservatively skips smaller context windows rather than risking truncation. Unclassified errors and auth failures do not trigger a switch. Once a stream has sent output it cannot switch. Each new request starts at the primary again.
+
+JSON responses and SSE chunks identify the serving model in `model`. On fallback, response headers `X-Pi-Router-Requested` and `X-Pi-Router-Served` carry percent-encoded IDs and `X-Pi-Router-Reason` explains the primary failure. Newly provisioned Pi clients show one notice per fallback via `extensions/fallback-notice.ts`; the selected model does not change. For an existing client, copy `src/fallback-notice.ts` from this version into its agent directory under `extensions/`, then `/reload`. No extension is needed for routing itself.
+
 ## How model updates reach clients
 
 While serving, `pi-router` checks the contents of `models.json`, `models-store.json` and `auth.json` every two seconds. On a change it rebuilds Pi's runtime and atomically publishes a new client catalog. All provisioned clients symlink the same generated file, including clients created before the change. Open `/model` to reload an already-running Pi picker. Deleted models stop routing; a client's saved default is **not** silently switched if its model disappears. In-flight requests retain the snapshot they started with. If config loading fails, new requests are paused until repaired. Restart after changing process environment or router-only settings. Provider catalogs requiring network refresh can be refreshed with `pi-router update-models`.

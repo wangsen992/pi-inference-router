@@ -1,5 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
+import { readFallback } from "./fallback.mjs";
 import { randomBytes, randomUUID, createHash } from "node:crypto";
 import { homedir } from "node:os";
 import { ModelRuntime } from "@earendil-works/pi-coding-agent";
@@ -34,14 +35,16 @@ export function init(h) {
   );
 }
 export function settings(h) {
-  const { port } = JSON.parse(fs.readFileSync(path.join(h, "router.json")));
+  const { port, fallback } = JSON.parse(
+    fs.readFileSync(path.join(h, "router.json")),
+  );
   if (!Number.isInteger(port) || port < 1 || port > 65535)
     throw Error("router.json: invalid port");
   const key = fs
     .readFileSync(path.join(h, "router-state", "key"), "utf8")
     .trim();
   if (!/^[a-f0-9]{64}$/.test(key)) throw Error("invalid router key");
-  return { port, key };
+  return { port, key, backups: readFallback(fallback) };
 }
 export function fingerprint(h) {
   const hash = createHash("sha256");
@@ -112,6 +115,11 @@ export function publish(h, { models }, { port, key }) {
 }
 export function provision(h, target, model) {
   fs.mkdirSync(target, { mode: 0o700 });
+  fs.mkdirSync(path.join(target, "extensions"), { mode: 0o700 });
+  fs.copyFileSync(
+    new URL("./fallback-notice.ts", import.meta.url),
+    path.join(target, "extensions", "fallback-notice.ts"),
+  );
   fs.symlinkSync(generated(h), path.join(target, "models.json"));
   fs.writeFileSync(
     path.join(target, "settings.json"),
